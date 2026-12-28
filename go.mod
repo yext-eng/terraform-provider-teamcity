@@ -1,11 +1,11 @@
 module github.com/yext/terraform-provider-teamcity
 
-go 1.19
+go 1.26
 
 require (
 	github.com/hashicorp/terraform v0.12.2
 	github.com/robfig/cron v1.2.0
-	github.com/yext/go-teamcity v0.5.7
+	github.com/yext/go-teamcity v0.5.8
 )
 
 require (
@@ -18,7 +18,6 @@ require (
 	github.com/bgentry/go-netrc v0.0.0-20140422174119-9fd32a8b3d3d // indirect
 	github.com/bgentry/speakeasy v0.1.0 // indirect
 	github.com/blang/semver v3.5.1+incompatible // indirect
-	github.com/cvbarros/go-teamcity v1.2.0 // indirect
 	github.com/davecgh/go-spew v1.1.1 // indirect
 	github.com/dghubble/sling v1.3.0 // indirect
 	github.com/fatih/color v1.7.0 // indirect

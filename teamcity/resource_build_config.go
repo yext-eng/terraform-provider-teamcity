@@ -125,6 +125,33 @@ func resourceBuildConfig() *schema.Resource {
 							Type:     schema.TypeString,
 							Optional: true,
 						},
+						"condition": {
+							Type:     schema.TypeList,
+							Optional: true,
+							Elem: &schema.Resource{
+								Schema: map[string]*schema.Schema{
+									"parameter": {
+										Type:     schema.TypeString,
+										Required: true,
+										ValidateFunc: func(v interface{}, key string) ([]string, []error) {
+											if v.(string) == "" {
+												return nil, []error{fmt.Errorf("%s must not be empty", key)}
+											}
+											return nil, nil
+										},
+									},
+									"operator": {
+										Type:         schema.TypeString,
+										Required:     true,
+										ValidateFunc: validation.StringInSlice(api.StepConditionOperators, false),
+									},
+									"value": {
+										Type:     schema.TypeString,
+										Optional: true,
+									},
+								},
+							},
+						},
 						"mode": {
 							Type:     schema.TypeString,
 							Optional: true,
@@ -340,6 +367,8 @@ func resourceBuildConfigUpdate(d *schema.ResourceData, meta interface{}) error {
 	}
 
 	if changed {
+		// Do not update steps/features here, as they are handled separately below
+		dt.Steps = nil
 		_, err := client.BuildTypes.Update(dt)
 		d.SetPartial("settings")
 		d.SetPartial("description")
@@ -391,22 +420,8 @@ func resourceBuildConfigUpdate(d *schema.ResourceData, meta interface{}) error {
 		if err != nil {
 			return err
 		}
-		//Remove all existing steps
-		remove, err := client.BuildTypes.GetSteps(d.Id())
-		for _, s := range remove {
-			err := client.BuildTypes.DeleteStep(dt.ID, s.GetID())
-			if err != nil {
-				return err
-			}
-		}
-		if len(add) > 0 {
-			for i, s := range add {
-				added, err := client.BuildTypes.AddStep(dt.ID, s)
-				log.Printf("[INFO] Adding step '%v' (%v)with order = %v", s.GetName(), added.GetID(), i+1)
-				if err != nil {
-					return err
-				}
-			}
+		if err := client.BuildTypes.ReplaceSteps(d.Id(), add); err != nil {
+			return err
 		}
 		d.SetPartial("step")
 	}
@@ -544,19 +559,16 @@ func resourceBuildConfigRead(d *schema.ResourceData, meta interface{}) error {
 	if err != nil {
 		return err
 	}
-	if steps != nil && len(steps) > 0 {
-		var stepsToSave []map[string]interface{}
-		for _, el := range steps {
-			l, err := flattenBuildStep(el)
-			if err != nil {
-				return err
-			}
-			stepsToSave = append(stepsToSave, l)
-		}
-
-		if err := d.Set("step", stepsToSave); err != nil {
+	stepsToSave := make([]map[string]interface{}, 0, len(steps))
+	for _, step := range steps {
+		stepToSave, err := flattenBuildStep(step)
+		if err != nil {
 			return err
 		}
+		stepsToSave = append(stepsToSave, stepToSave)
+	}
+	if err := d.Set("step", stepsToSave); err != nil {
+		return err
 	}
 
 	srv := client.BuildFeatureService(d.Id())
@@ -800,6 +812,7 @@ func flattenBuildStepPowershell(s *api.StepPowershell) map[string]interface{} {
 	if s.Name != "" {
 		m["name"] = s.Name
 	}
+	m["condition"] = flattenStepConditions(s.Conditions)
 	m["type"] = "powershell"
 
 	return m
@@ -822,9 +835,25 @@ func flattenBuildStepCmdLine(s *api.StepCommandLine) map[string]interface{} {
 	if s.Name != "" {
 		m["name"] = s.Name
 	}
+	m["condition"] = flattenStepConditions(s.Conditions)
 	m["type"] = "cmd_line"
 
 	return m
+}
+
+func flattenStepConditions(conditions []api.StepCondition) []map[string]interface{} {
+	result := make([]map[string]interface{}, 0, len(conditions))
+	for _, condition := range conditions {
+		fields := map[string]interface{}{
+			"parameter": condition.Parameter,
+			"operator":  condition.Operator,
+		}
+		if condition.Value != nil {
+			fields["value"] = *condition.Value
+		}
+		result = append(result, fields)
+	}
+	return result
 }
 
 func flattenBuildFeatures(bfs []api.BuildFeature) []map[string]interface{} {
@@ -950,6 +979,10 @@ func expandStepCmdLine(dt map[string]interface{}) (*api.StepCommandLine, error) 
 	if v, ok := dt["mode"]; ok {
 		s.ExecuteMode = v.(string)
 	}
+	s.Conditions, err = expandStepConditions(dt["condition"])
+	if err != nil {
+		return nil, fmt.Errorf("build step %q: %w", name, err)
+	}
 	return s, nil
 }
 
@@ -986,7 +1019,34 @@ func expandStepPowershell(dt map[string]interface{}) (*api.StepPowershell, error
 	if v, ok := dt["mode"]; ok {
 		s.ExecuteMode = v.(string)
 	}
+	s.Conditions, err = expandStepConditions(dt["condition"])
+	if err != nil {
+		return nil, fmt.Errorf("build step %q: %w", name, err)
+	}
 	return s, nil
+}
+
+func expandStepConditions(raw interface{}) ([]api.StepCondition, error) {
+	entries, _ := raw.([]interface{})
+	var conditions []api.StepCondition
+	for _, entry := range entries {
+		fields := entry.(map[string]interface{})
+		condition := api.StepCondition{
+			Parameter: fields["parameter"].(string),
+			Operator:  fields["operator"].(string),
+		}
+		value, _ := fields["value"].(string)
+		switch condition.Operator {
+		case "exists", "not-exists":
+			if value != "" {
+				return nil, fmt.Errorf("condition %q for %q does not accept a value", condition.Operator, condition.Parameter)
+			}
+		default:
+			condition.Value = &value
+		}
+		conditions = append(conditions, condition)
+	}
+	return conditions, nil
 }
 
 func buildVcsRootCheckoutRulesToAttach(rawVcs map[string]interface{}) string {

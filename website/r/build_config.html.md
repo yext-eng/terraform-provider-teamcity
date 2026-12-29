@@ -69,6 +69,15 @@ The `step` block supports the attributes below. You may use one step block per s
 
 * `args`: (Optional) Arguments to pass to external script specified in `file`.
 
+* `condition`: (Optional) A repeatable block that tests a build parameter before running this step. Every condition must pass in addition to the step's execution mode. Terraform manages the complete list, so omitting these blocks clears any conditions on the managed step.
+
+Each `condition` block takes a `parameter`, an `operator`, and a string `value`.
+Omit `value` for `exists` and `not-exists`. Use `value = ""` to compare
+with an empty string. Other operators are `equals`, `does-not-equal`,
+`contains`, `does-not-contain`, `starts-with`, `ends-with`, `matches`,
+`does-not-match`, `less-than`, `no-less-than`, `more-than`, `no-more-than`,
+`ver-less-than`, `ver-no-less-than`, `ver-more-than`, and `ver-no-more-than`.
+
 The `settings` block supports:
 
 * `configuration_type`: (Optional) Build Configuration Type. Use `"REGULAR"`, `"DEPLOYMENT"` or `"COMPOSITE"`. Defaults to `"REGULAR"`
